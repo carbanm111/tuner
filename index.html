@@ -1,0 +1,1495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>TU-X Chromatic Tuner Pedal</title>
+  <style>
+    /* ==========================================================================
+       CSS RESET & BASE THEME TOKENS
+       ========================================================================== */
+    :root {
+      --bg-page: #0c0e11;
+      --chassis-dark: #1d2024;
+      --chassis-mid: #272b31;
+      --chassis-light: #353b43;
+      --chassis-border: #111316;
+      --bezel-bg: #080a0c;
+      --text-main: #e2e8f0;
+      --text-muted: #8b95a5;
+      --led-off: #1c1f24;
+      --led-red: #ff2a2a;
+      --led-green: #00f068;
+      --led-amber: #ffaa00;
+      --led-blue: #00c8ff;
+      --glow-mult: 1;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace;
+    }
+
+    body.high-brightness {
+      --glow-mult: 1.65;
+      --led-off: #121417;
+      --led-red: #ff3b3b;
+      --led-green: #1aff7d;
+      --led-amber: #ffbe1a;
+      --led-blue: #33d6ff;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      min-height: 100%;
+      width: 100%;
+      background-color: var(--bg-page);
+      background-image: radial-gradient(circle at 50% 20%, #1a1e24 0%, #090a0d 80%);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      padding: 16px 12px 32px;
+      overflow-x: hidden;
+    }
+
+    /* ==========================================================================
+       PEDAL CHASSIS (Boss TU-3 / DigiTech Rugged Metal Aesthetic)
+       ========================================================================== */
+    .pedal-wrapper {
+      width: 100%;
+      max-width: 440px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .pedal {
+      position: relative;
+      width: 100%;
+      border-radius: 18px;
+      padding: 16px 16px 18px;
+      /* Subtle brushed metal texture using layered CSS gradients */
+      background:
+        repeating-linear-gradient(
+          90deg,
+          rgba(255, 255, 255, 0.015) 0px,
+          rgba(255, 255, 255, 0.015) 1px,
+          transparent 1px,
+          transparent 3px
+        ),
+        linear-gradient(165deg, #2b3038 0%, #1b1e23 48%, #15171b 100%);
+      border: 2px solid #3c424c;
+      box-shadow:
+        0 24px 48px rgba(0, 0, 0, 0.75),
+        inset 0 2px 1px rgba(255, 255, 255, 0.14),
+        inset 0 -3px 6px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* Corner chassis screws */
+    .screw {
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #666f7d, #22262c 70%);
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.8), 0 1px 1px rgba(255, 255, 255, 0.12);
+    }
+    .screw::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 18%;
+      right: 18%;
+      height: 1.5px;
+      background: #111316;
+      transform: translateY(-50%) rotate(35deg);
+    }
+    .screw.tl { top: 10px; left: 10px; }
+    .screw.tr { top: 10px; right: 10px; }
+    .screw.bl { bottom: 10px; left: 10px; }
+    .screw.br { bottom: 10px; right: 10px; }
+
+    /* Top Branding & Check LED */
+    .pedal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+    }
+
+    .brand-group {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .brand-title {
+      font-size: 1.05rem;
+      font-weight: 900;
+      letter-spacing: 0.14em;
+      color: #f1f5f9;
+      text-transform: uppercase;
+      line-height: 1;
+    }
+
+    .brand-sub {
+      font-size: 0.65rem;
+      font-weight: 700;
+      letter-spacing: 0.18em;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+
+    .check-led-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .check-label {
+      font-size: 0.62rem;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      color: #b0b9c6;
+      text-transform: uppercase;
+    }
+
+    .check-led {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #3a1212;
+      border: 2px solid #0e1013;
+      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.9);
+      transition: background 0.12s ease, box-shadow 0.12s ease;
+    }
+
+    .check-led.active {
+      background: radial-gradient(circle at 35% 35%, #ff8a8a, var(--led-red) 60%, #990000 100%);
+      box-shadow:
+        0 0 calc(8px * var(--glow-mult)) var(--led-red),
+        0 0 calc(18px * var(--glow-mult)) rgba(255, 42, 42, 0.65);
+    }
+
+    .check-led.in-tune {
+      background: radial-gradient(circle at 35% 35%, #b3ffd0, var(--led-green) 60%, #007a35 100%);
+      box-shadow:
+        0 0 calc(10px * var(--glow-mult)) var(--led-green),
+        0 0 calc(20px * var(--glow-mult)) rgba(0, 240, 104, 0.7);
+    }
+
+    /* ==========================================================================
+       DISPLAY BEZEL & LED METER
+       ========================================================================== */
+    .display-bezel {
+      position: relative;
+      background: var(--bezel-bg);
+      border-radius: 12px;
+      padding: 14px 12px 12px;
+      border: 2px solid #14171b;
+      box-shadow:
+        inset 0 6px 18px rgba(0, 0, 0, 0.95),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+        0 1px 0 rgba(255, 255, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow: hidden;
+    }
+
+    /* Subtle glass reflection */
+    .display-bezel::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(125deg, rgba(255, 255, 255, 0.045) 0%, transparent 40%);
+      pointer-events: none;
+    }
+
+    /* Status strip inside display */
+    .display-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      letter-spacing: 0.05em;
+    }
+
+    .badge {
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: #14181f;
+      border: 1px solid #262c36;
+      color: #cbd5e1;
+      font-weight: 700;
+    }
+
+    .badge.highlight {
+      color: var(--led-amber);
+      border-color: rgba(255, 170, 0, 0.4);
+      text-shadow: 0 0 calc(6px * var(--glow-mult)) rgba(255, 170, 0, 0.5);
+    }
+
+    /* 21-Segment Horizontal LED Meter */
+    .meter-container {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 6px 0 4px;
+    }
+
+    .meter-scale {
+      display: flex;
+      justify-content: space-between;
+      padding: 0 4px;
+      font-family: var(--font-mono);
+      font-size: 0.62rem;
+      color: #64748b;
+      font-weight: 700;
+    }
+
+    .meter-scale .center-mark {
+      color: var(--led-green);
+    }
+
+    .led-strip {
+      display: grid;
+      grid-template-columns: repeat(21, 1fr);
+      gap: 3px;
+      align-items: center;
+      height: 36px;
+      padding: 0 2px;
+    }
+
+    .led-seg {
+      height: 22px;
+      border-radius: 3px;
+      background: var(--led-off);
+      transition: background 0.05s linear, box-shadow 0.05s linear;
+    }
+
+    .led-seg.center {
+      height: 34px;
+      border-radius: 3px;
+    }
+
+    .led-seg.near-center {
+      height: 27px;
+    }
+
+    /* Active LED colors */
+    .led-seg.on-red {
+      background: var(--led-red);
+      box-shadow: 0 0 calc(7px * var(--glow-mult)) var(--led-red);
+    }
+
+    .led-seg.on-amber {
+      background: var(--led-amber);
+      box-shadow: 0 0 calc(7px * var(--glow-mult)) var(--led-amber);
+    }
+
+    .led-seg.on-green {
+      background: var(--led-green);
+      box-shadow: 0 0 calc(10px * var(--glow-mult)) var(--led-green);
+    }
+
+    .led-seg.on-blue {
+      background: var(--led-blue);
+      box-shadow: 0 0 calc(8px * var(--glow-mult)) var(--led-blue);
+    }
+
+    /* Main Note Readout + Dual Lock-in Arrows */
+    .readout-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 4px 0 2px;
+    }
+
+    .arrow-ind {
+      font-size: 1.55rem;
+      font-weight: 900;
+      color: var(--led-off);
+      line-height: 1;
+      user-select: none;
+      transition: color 0.08s ease, text-shadow 0.08s ease;
+    }
+
+    .arrow-ind.flat-on {
+      color: var(--led-red);
+      text-shadow: 0 0 calc(12px * var(--glow-mult)) var(--led-red);
+    }
+
+    .arrow-ind.sharp-on {
+      color: var(--led-red);
+      text-shadow: 0 0 calc(12px * var(--glow-mult)) var(--led-red);
+    }
+
+    .arrow-ind.lock-on {
+      color: var(--led-green);
+      text-shadow: 0 0 calc(14px * var(--glow-mult)) var(--led-green);
+    }
+
+    .note-box {
+      min-width: 112px;
+      text-align: center;
+      display: flex;
+      align-items: baseline;
+      justify-content: center;
+      gap: 2px;
+      font-family: var(--font-mono);
+    }
+
+    .note-letter {
+      font-size: 3.4rem;
+      font-weight: 800;
+      line-height: 1;
+      color: #252b34;
+      letter-spacing: -0.02em;
+      transition: color 0.08s ease, text-shadow 0.08s ease;
+    }
+
+    .note-letter.active {
+      color: var(--led-red);
+      text-shadow: 0 0 calc(14px * var(--glow-mult)) rgba(255, 42, 42, 0.75);
+    }
+
+    .note-letter.in-tune {
+      color: var(--led-green);
+      text-shadow: 0 0 calc(16px * var(--glow-mult)) rgba(0, 240, 104, 0.85);
+    }
+
+    .note-accidental {
+      font-size: 1.75rem;
+      font-weight: 800;
+      color: inherit;
+      transform: translateY(-18px);
+    }
+
+    .note-octave {
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: var(--text-muted);
+      margin-left: 2px;
+    }
+
+    /* Frequency & Cents telemetry bar */
+    .telemetry-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: #94a3b8;
+      border-top: 1px solid #161a21;
+      padding-top: 8px;
+    }
+
+    .telemetry-row .val {
+      color: #f8fafc;
+      font-weight: 700;
+    }
+
+    .telemetry-row .cents-ok {
+      color: var(--led-green);
+    }
+
+    /* Error / Permission message inside bezel */
+    .error-banner {
+      display: none;
+      background: rgba(255, 42, 42, 0.14);
+      border: 1px solid rgba(255, 42, 42, 0.45);
+      color: #ff9c9c;
+      font-size: 0.75rem;
+      line-height: 1.35;
+      padding: 8px 10px;
+      border-radius: 6px;
+      text-align: center;
+    }
+
+    .error-banner.visible {
+      display: block;
+    }
+
+    /* ==========================================================================
+       STRING / PRESET BUTTONS (Guitar / Bass / Reference Tone)
+       ========================================================================== */
+    .strings-bar {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 6px;
+    }
+
+    .string-btn {
+      background: #14171c;
+      border: 1px solid #2b323d;
+      border-radius: 8px;
+      padding: 8px 2px;
+      color: #94a3b8;
+      font-family: var(--font-mono);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      transition: transform 0.08s ease, background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    }
+
+    .string-btn:active {
+      transform: scale(0.95);
+    }
+
+    .string-btn .s-num {
+      font-size: 0.62rem;
+      color: #64748b;
+    }
+
+    .string-btn .s-note {
+      font-size: 0.88rem;
+      font-weight: 800;
+      color: #e2e8f0;
+    }
+
+    .string-btn.detected {
+      border-color: var(--led-amber);
+      background: rgba(255, 170, 0, 0.12);
+    }
+
+    .string-btn.in-tune {
+      border-color: var(--led-green);
+      background: rgba(0, 240, 104, 0.14);
+      box-shadow: 0 0 calc(8px * var(--glow-mult)) rgba(0, 240, 104, 0.35);
+    }
+
+    .string-btn.playing {
+      border-color: var(--led-blue);
+      background: rgba(0, 200, 255, 0.15);
+      box-shadow: 0 0 calc(10px * var(--glow-mult)) rgba(0, 200, 255, 0.45);
+    }
+
+    /* ==========================================================================
+       PEDAL CONTROLS GRID
+       ========================================================================== */
+    .controls-panel {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+
+    .ctrl-btn {
+      background: linear-gradient(180deg, #2b313a 0%, #1d2128 100%);
+      border: 1px solid #3c4450;
+      border-radius: 8px;
+      padding: 9px 10px;
+      color: #e2e8f0;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      transition: transform 0.06s ease, border-color 0.12s ease;
+    }
+
+    .ctrl-btn:active {
+      transform: translateY(1px);
+    }
+
+    .ctrl-btn .ctrl-val {
+      font-family: var(--font-mono);
+      color: var(--led-amber);
+      font-weight: 800;
+    }
+
+    .ctrl-btn.is-on {
+      border-color: rgba(0, 240, 104, 0.55);
+    }
+
+    .ctrl-btn.is-on .ctrl-val {
+      color: var(--led-green);
+    }
+
+    /* A4 Reference Pitch Calibration Row */
+    .calib-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #14171c;
+      border: 1px solid #2b323d;
+      border-radius: 8px;
+      padding: 6px 10px;
+      gap: 8px;
+    }
+
+    .calib-label {
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    .calib-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .calib-btn {
+      width: 32px;
+      height: 28px;
+      border-radius: 6px;
+      background: #272d36;
+      border: 1px solid #3f4856;
+      color: #f8fafc;
+      font-size: 1rem;
+      font-weight: 800;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .calib-btn:active {
+      background: #353d49;
+    }
+
+    .calib-val {
+      font-family: var(--font-mono);
+      font-size: 0.88rem;
+      font-weight: 800;
+      color: var(--led-blue);
+      min-width: 58px;
+      text-align: center;
+    }
+
+    .tone-stop-btn {
+      grid-column: span 2;
+      background: linear-gradient(180deg, #1d2633 0%, #141a24 100%);
+      border: 1px solid #2c4159;
+      color: #93c5fd;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    /* ==========================================================================
+       TACTILE FOOTSWITCH (Boss Rubber Pad Style)
+       ========================================================================== */
+    .footswitch-pad {
+      margin-top: 4px;
+      width: 100%;
+      border-radius: 14px;
+      padding: 18px 14px;
+      cursor: pointer;
+      border: 2px solid #0b0d10;
+      background:
+        repeating-linear-gradient(
+          0deg,
+          rgba(0, 0, 0, 0.35) 0px,
+          rgba(0, 0, 0, 0.35) 3px,
+          rgba(255, 255, 255, 0.03) 3px,
+          rgba(255, 255, 255, 0.03) 6px
+        ),
+        linear-gradient(180deg, #2a2e35 0%, #15181c 100%);
+      box-shadow:
+        0 8px 0 #0b0d10,
+        0 14px 20px rgba(0, 0, 0, 0.65),
+        inset 0 2px 1px rgba(255, 255, 255, 0.12);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      transition: transform 0.06s ease, box-shadow 0.06s ease;
+    }
+
+    .footswitch-pad:active,
+    .footswitch-pad.pressed {
+      transform: translateY(5px);
+      box-shadow:
+        0 3px 0 #0b0d10,
+        0 6px 10px rgba(0, 0, 0, 0.6),
+        inset 0 2px 3px rgba(0, 0, 0, 0.45);
+    }
+
+    .footswitch-title {
+      font-size: 0.92rem;
+      font-weight: 900;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #f1f5f9;
+    }
+
+    .footswitch-sub {
+      font-size: 0.66rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    /* ==========================================================================
+       COLLAPSIBLE HELP / MIC NOTE DRAWER
+       ========================================================================== */
+    .help-drawer {
+      width: 100%;
+      background: #14171c;
+      border: 1px solid #262c36;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    .help-summary {
+      padding: 10px 14px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: #cbd5e1;
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .help-summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .help-body {
+      padding: 0 14px 12px;
+      font-size: 0.76rem;
+      line-height: 1.5;
+      color: #94a3b8;
+      border-top: 1px solid #1f242c;
+      padding-top: 10px;
+    }
+
+    .help-body ul {
+      padding-left: 16px;
+      margin-top: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    @media (max-width: 380px) {
+      .note-letter { font-size: 2.9rem; }
+      .led-strip { gap: 2px; }
+      .pedal { padding: 14px 12px 16px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="pedal-wrapper">
+    <main class="pedal" aria-label="Chromatic Guitar Tuner Pedal">
+      <div class="screw tl" aria-hidden="true"></div>
+      <div class="screw tr" aria-hidden="true"></div>
+      <div class="screw bl" aria-hidden="true"></div>
+      <div class="screw br" aria-hidden="true"></div>
+
+      <!-- Top Header & CHECK Indicator LED -->
+      <header class="pedal-header">
+        <div class="brand-group">
+          <div class="brand-title">TU-X</div>
+          <div class="brand-sub">Chromatic Tuner</div>
+        </div>
+        <div class="check-led-group">
+          <span class="check-label">CHECK</span>
+          <div id="checkLed" class="check-led" aria-label="Tuner Status LED"></div>
+        </div>
+      </header>
+
+      <!-- High-Contrast LED Display Bezel -->
+      <section class="display-bezel" aria-live="polite">
+        <div class="display-meta">
+          <span id="badgeMode" class="badge">CHROMATIC</span>
+          <span id="badgeDisplay" class="badge">CENT</span>
+          <span id="badgeFlat" class="badge">STD</span>
+          <span id="badgeA4" class="badge highlight">A4=440</span>
+        </div>
+
+        <div id="errorBanner" class="error-banner" role="alert"></div>
+
+        <!-- 21-Segment LED Meter (Cent & Stream/Strobe Modes) -->
+        <div class="meter-container">
+          <div class="meter-scale">
+            <span>-50</span>
+            <span>-25</span>
+            <span class="center-mark">0</span>
+            <span>+25</span>
+            <span>+50</span>
+          </div>
+          <div id="ledStrip" class="led-strip" aria-label="Pitch LED Meter"></div>
+        </div>
+
+        <!-- Note Name & Dual Lock-In Arrows -->
+        <div class="readout-row">
+          <span id="arrowFlat" class="arrow-ind" aria-hidden="true">&#9654;</span>
+          <div class="note-box">
+            <span id="noteLetter" class="note-letter">-</span>
+            <span id="noteAcc" class="note-accidental"></span>
+            <span id="noteOct" class="note-octave"></span>
+          </div>
+          <span id="arrowSharp" class="arrow-ind" aria-hidden="true">&#9664;</span>
+        </div>
+
+        <!-- Telemetry Footer -->
+        <div class="telemetry-row">
+          <div>FREQ: <span id="freqReadout" class="val">---.- Hz</span></div>
+          <div>CENTS: <span id="centsReadout" class="val">--</span></div>
+        </div>
+      </section>
+
+      <!-- String Indicators / Reference Tone Generator Buttons -->
+      <section id="stringsBar" class="strings-bar" aria-label="String indicators and reference tone buttons"></section>
+
+      <!-- Pedal Control Buttons -->
+      <section class="controls-panel" aria-label="Tuner Settings">
+        <button id="btnDisplayMode" class="ctrl-btn" type="button">
+          <span>Display</span>
+          <span id="valDisplayMode" class="ctrl-val">CENT</span>
+        </button>
+
+        <button id="btnTuningMode" class="ctrl-btn" type="button">
+          <span>Mode</span>
+          <span id="valTuningMode" class="ctrl-val">CHROM</span>
+        </button>
+
+        <button id="btnFlat" class="ctrl-btn" type="button">
+          <span>Flat</span>
+          <span id="valFlat" class="ctrl-val">OFF</span>
+        </button>
+
+        <button id="btnAccidental" class="ctrl-btn" type="button">
+          <span>Accid</span>
+          <span id="valAccidental" class="ctrl-val">#</span>
+        </button>
+
+        <button id="btnHighBright" class="ctrl-btn" type="button" style="grid-column: span 2;">
+          <span>High Brightness (Stage)</span>
+          <span id="valHighBright" class="ctrl-val">OFF</span>
+        </button>
+
+        <!-- Reference Calibration A4 -->
+        <div class="calib-row" style="grid-column: span 2;">
+          <span class="calib-label">Reference A4</span>
+          <div class="calib-controls">
+            <button id="btnA4Down" class="calib-btn" type="button" aria-label="Decrease A4 reference pitch">&minus;</button>
+            <span id="valA4" class="calib-val">440 Hz</span>
+            <button id="btnA4Up" class="calib-btn" type="button" aria-label="Increase A4 reference pitch">+</button>
+          </div>
+        </div>
+
+        <!-- Reference Tone Toggle -->
+        <button id="btnToneToggle" class="ctrl-btn tone-stop-btn" type="button">
+          <span id="labelToneToggle">&#9835; Play Reference Tone (Current Note)</span>
+        </button>
+      </section>
+
+      <!-- Tactile Footswitch -->
+      <button id="btnFootswitch" class="footswitch-pad" type="button" aria-pressed="false">
+        <span id="footswitchTitle" class="footswitch-title">Engage Tuner</span>
+        <span id="footswitchSub" class="footswitch-sub">Tap to Activate Microphone</span>
+      </button>
+    </main>
+
+    <!-- Collapsible Help & GitHub Pages Mic Note -->
+    <details class="help-drawer">
+      <summary class="help-summary">
+        <span>How to Use &amp; Microphone Note (HTTPS)</span>
+        <span>&#9662;</span>
+      </summary>
+      <div class="help-body">
+        <p><strong>Microphone Access:</strong> Browsers require a secure <strong>HTTPS</strong> connection to access your microphone. GitHub Pages automatically provides HTTPS, so it works out of the box when deployed.</p>
+        <ul>
+          <li><strong>Footswitch:</strong> Tap the large bottom pedal pad to toggle the microphone on/off (bypass).</li>
+          <li><strong>Display:</strong> Switch between <em>Cent</em> (classic needle meter) and <em>Stream</em> (strobe flowing left=flat, right=sharp, stopped=in tune).</li>
+          <li><strong>Flat Tuning:</strong> Shifts the target display down 1 to 4 semitones (&#9837; to &#9837;&#9837;&#9837;&#9837;) like the Boss TU-3 Flat button.</li>
+          <li><strong>Reference Tone:</strong> Click any string button above (6&ndash;1) to play a clean synthesized tone to tune by ear. Click again to stop.</li>
+          <li><strong>Stage Mode:</strong> Toggle <em>High Brightness</em> for extra LED contrast outdoors.</li>
+        </ul>
+      </div>
+    </details>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // =========================================================================
+      // CONSTANTS & PRESETS
+      // =========================================================================
+      const NOTE_NAMES_SHARP = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+      const NOTE_NAMES_FLAT  = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+      const LED_COUNT = 21;
+      const CENTER_INDEX = 10; // 0..20
+
+      // Standard MIDI note numbers for presets
+      const PRESETS = {
+        chromatic: [
+          { label: "6", midi: 40 }, // E2
+          { label: "5", midi: 45 }, // A2
+          { label: "4", midi: 50 }, // D3
+          { label: "3", midi: 55 }, // G3
+          { label: "2", midi: 59 }, // B3
+          { label: "1", midi: 64 }  // E4
+        ],
+        guitar: [
+          { label: "6", midi: 40 }, // E2
+          { label: "5", midi: 45 }, // A2
+          { label: "4", midi: 50 }, // D3
+          { label: "3", midi: 55 }, // G3
+          { label: "2", midi: 59 }, // B3
+          { label: "1", midi: 64 }  // E4
+        ],
+        bass: [
+          { label: "6", midi: 23 }, // B0
+          { label: "5", midi: 28 }, // E1
+          { label: "4", midi: 33 }, // A1
+          { label: "3", midi: 38 }, // D2
+          { label: "2", midi: 43 }, // G2
+          { label: "1", midi: 48 }  // C3
+        ]
+      };
+
+      const MODE_ORDER = ["chromatic", "guitar", "bass"];
+      const MODE_LABELS = { chromatic: "CHROM", guitar: "GUITAR", bass: "BASS" };
+      const MODE_BADGES = { chromatic: "CHROMATIC", guitar: "GUITAR STD", bass: "BASS STD" };
+
+      // =========================================================================
+      // STATE
+      // =========================================================================
+      const state = {
+        isActive: false,
+        displayMode: "cent",     // "cent" | "stream"
+        tuningMode: "chromatic", // "chromatic" | "guitar" | "bass"
+        flatSteps: 0,            // 0..4 semitones down
+        a4Ref: 440,              // 430..450 Hz
+        useFlats: false,         // false = #, true = b
+        highBrightness: false,
+
+        // Live pitch tracking
+        lastFreq: null,
+        smoothedFreq: null,
+        lastDetectedMidi: null,
+        lastCents: 0,
+        streamPhase: 0,
+        lastFrameTime: 0,
+        silenceFrames: 0,
+
+        // Audio nodes
+        audioCtx: null,
+        analyser: null,
+        mediaStream: null,
+        sourceNode: null,
+        timeBuffer: null,
+        rafId: null,
+
+        // Reference tone generator
+        toneOsc: null,
+        toneGain: null,
+        playingMidi: null
+      };
+
+      // =========================================================================
+      // DOM REFERENCES
+      // =========================================================================
+      const el = {
+        checkLed: document.getElementById("checkLed"),
+        badgeMode: document.getElementById("badgeMode"),
+        badgeDisplay: document.getElementById("badgeDisplay"),
+        badgeFlat: document.getElementById("badgeFlat"),
+        badgeA4: document.getElementById("badgeA4"),
+        errorBanner: document.getElementById("errorBanner"),
+        ledStrip: document.getElementById("ledStrip"),
+        arrowFlat: document.getElementById("arrowFlat"),
+        arrowSharp: document.getElementById("arrowSharp"),
+        noteLetter: document.getElementById("noteLetter"),
+        noteAcc: document.getElementById("noteAcc"),
+        noteOct: document.getElementById("noteOct"),
+        freqReadout: document.getElementById("freqReadout"),
+        centsReadout: document.getElementById("centsReadout"),
+        stringsBar: document.getElementById("stringsBar"),
+        btnDisplayMode: document.getElementById("btnDisplayMode"),
+        valDisplayMode: document.getElementById("valDisplayMode"),
+        btnTuningMode: document.getElementById("btnTuningMode"),
+        valTuningMode: document.getElementById("valTuningMode"),
+        btnFlat: document.getElementById("btnFlat"),
+        valFlat: document.getElementById("valFlat"),
+        btnAccidental: document.getElementById("btnAccidental"),
+        valAccidental: document.getElementById("valAccidental"),
+        btnHighBright: document.getElementById("btnHighBright"),
+        valHighBright: document.getElementById("valHighBright"),
+        btnA4Down: document.getElementById("btnA4Down"),
+        btnA4Up: document.getElementById("btnA4Up"),
+        valA4: document.getElementById("valA4"),
+        btnToneToggle: document.getElementById("btnToneToggle"),
+        labelToneToggle: document.getElementById("labelToneToggle"),
+        btnFootswitch: document.getElementById("btnFootswitch"),
+        footswitchTitle: document.getElementById("footswitchTitle"),
+        footswitchSub: document.getElementById("footswitchSub")
+      };
+
+      // Build 21 LED segments
+      const ledEls = [];
+      for (let i = 0; i < LED_COUNT; i++) {
+        const seg = document.createElement("div");
+        seg.className = "led-seg";
+        if (i === CENTER_INDEX) seg.classList.add("center");
+        else if (Math.abs(i - CENTER_INDEX) <= 2) seg.classList.add("near-center");
+        el.ledStrip.appendChild(seg);
+        ledEls.push(seg);
+      }
+
+      // =========================================================================
+      // UTILITY HELPERS
+      // =========================================================================
+      function midiToFreq(midi) {
+        return state.a4Ref * Math.pow(2, (midi - 69) / 12);
+      }
+
+      function freqToMidiFloat(freq) {
+        return 69 + 12 * Math.log2(freq / state.a4Ref);
+      }
+
+      function getNoteParts(midi) {
+        const names = state.useFlats ? NOTE_NAMES_FLAT : NOTE_NAMES_SHARP;
+        const normalized = ((midi % 12) + 12) % 12;
+        const fullName = names[normalized];
+        const letter = fullName[0];
+        const acc = fullName.length > 1 ? (fullName[1] === "#" ? "#" : "\u266D") : "";
+        const octave = Math.floor(midi / 12) - 1;
+        return { letter, acc, octave, full: letter + acc };
+      }
+
+      function showError(msg) {
+        if (!msg) {
+          el.errorBanner.textContent = "";
+          el.errorBanner.classList.remove("visible");
+          return;
+        }
+        el.errorBanner.textContent = msg;
+        el.errorBanner.classList.add("visible");
+      }
+
+      function ensureAudioContext() {
+        if (!state.audioCtx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) {
+            throw new Error("Web Audio API is not supported in this browser.");
+          }
+          state.audioCtx = new AudioCtx();
+        }
+        if (state.audioCtx.state === "suspended") {
+          return state.audioCtx.resume();
+        }
+        return Promise.resolve();
+      }
+
+      // =========================================================================
+      // UI RENDERING
+      // =========================================================================
+      function renderStringsBar() {
+        const strings = PRESETS[state.tuningMode];
+        el.stringsBar.innerHTML = "";
+        strings.forEach((s) => {
+          const targetMidi = s.midi - state.flatSteps;
+          const parts = getNoteParts(targetMidi);
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "string-btn";
+          btn.dataset.midi = String(targetMidi);
+          btn.title = "Play reference tone " + parts.full + parts.octave;
+
+          if (state.playingMidi === targetMidi) {
+            btn.classList.add("playing");
+          } else if (state.isActive && state.lastDetectedMidi === targetMidi) {
+            if (Math.abs(state.lastCents) <= 5) {
+              btn.classList.add("in-tune");
+            } else {
+              btn.classList.add("detected");
+            }
+          }
+
+          btn.innerHTML =
+            '<span class="s-num">' + s.label + '</span>' +
+            '<span class="s-note">' + parts.full + '</span>';
+
+          btn.addEventListener("click", () => {
+            if (state.playingMidi === targetMidi) {
+              stopReferenceTone();
+            } else {
+              playReferenceTone(targetMidi);
+            }
+          });
+
+          el.stringsBar.appendChild(btn);
+        });
+      }
+
+      function updateControlLabels() {
+        el.valDisplayMode.textContent = state.displayMode === "cent" ? "CENT" : "STREAM";
+        el.badgeDisplay.textContent = state.displayMode === "cent" ? "CENT" : "STREAM";
+
+        el.valTuningMode.textContent = MODE_LABELS[state.tuningMode];
+        el.badgeMode.textContent = MODE_BADGES[state.tuningMode];
+
+        const flatText = state.flatSteps === 0 ? "OFF" : "\u266D".repeat(state.flatSteps);
+        el.valFlat.textContent = flatText;
+        el.badgeFlat.textContent = state.flatSteps === 0 ? "STD" : flatText;
+        el.btnFlat.classList.toggle("is-on", state.flatSteps > 0);
+
+        el.valAccidental.textContent = state.useFlats ? "\u266D" : "#";
+
+        el.valHighBright.textContent = state.highBrightness ? "ON" : "OFF";
+        el.btnHighBright.classList.toggle("is-on", state.highBrightness);
+        document.body.classList.toggle("high-brightness", state.highBrightness);
+
+        el.valA4.textContent = state.a4Ref + " Hz";
+        el.badgeA4.textContent = "A4=" + state.a4Ref;
+
+        if (state.playingMidi !== null) {
+          const p = getNoteParts(state.playingMidi);
+          el.labelToneToggle.textContent = "\u25A0 Stop Tone (" + p.full + p.octave + ")";
+        } else {
+          el.labelToneToggle.textContent = "\u266B Play Reference Tone (Current Note)";
+        }
+
+        renderStringsBar();
+      }
+
+      function clearMeter() {
+        for (let i = 0; i < LED_COUNT; i++) {
+          ledEls[i].classList.remove("on-red", "on-amber", "on-green", "on-blue");
+        }
+        el.arrowFlat.className = "arrow-ind";
+        el.arrowSharp.className = "arrow-ind";
+        el.noteLetter.className = "note-letter";
+        el.noteLetter.textContent = "-";
+        el.noteAcc.textContent = "";
+        el.noteOct.textContent = "";
+        el.freqReadout.textContent = "---.- Hz";
+        el.centsReadout.textContent = "--";
+        el.centsReadout.className = "val";
+        el.checkLed.classList.toggle("in-tune", false);
+        state.lastDetectedMidi = null;
+        renderStringsBar();
+      }
+
+      function renderMeter(midi, freq, cents, dt) {
+        const clamped = Math.max(-50, Math.min(50, cents));
+        const inTune = Math.abs(clamped) <= 5;
+        const closeTune = Math.abs(clamped) <= 15;
+
+        // Reset LED classes
+        for (let i = 0; i < LED_COUNT; i++) {
+          ledEls[i].classList.remove("on-red", "on-amber", "on-green", "on-blue");
+        }
+
+        if (state.displayMode === "cent") {
+          // Classic 21-segment Cent needle meter
+          const pos = Math.round(((clamped + 50) / 100) * (LED_COUNT - 1));
+          const safePos = Math.max(0, Math.min(LED_COUNT - 1, pos));
+
+          if (inTune) {
+            ledEls[CENTER_INDEX].classList.add("on-green");
+            ledEls[CENTER_INDEX - 1].classList.add("on-green");
+            ledEls[CENTER_INDEX + 1].classList.add("on-green");
+          } else {
+            const cls = closeTune ? "on-amber" : "on-red";
+            ledEls[safePos].classList.add(cls);
+            // Subtle trail toward center
+            if (safePos < CENTER_INDEX) {
+              if (safePos + 1 < CENTER_INDEX) ledEls[safePos + 1].classList.add(cls);
+            } else if (safePos > CENTER_INDEX) {
+              if (safePos - 1 > CENTER_INDEX) ledEls[safePos - 1].classList.add(cls);
+            }
+          }
+        } else {
+          // Stream (Strobe) Mode: flows left when flat, right when sharp, stops when in tune
+          if (inTune) {
+            ledEls[CENTER_INDEX].classList.add("on-green");
+            ledEls[CENTER_INDEX - 1].classList.add("on-green");
+            ledEls[CENTER_INDEX + 1].classList.add("on-green");
+          } else {
+            // Speed proportional to cent error
+            const speed = (clamped / 50) * 18; // segments per second
+            state.streamPhase = (state.streamPhase + speed * dt) % 4;
+            if (state.streamPhase < 0) state.streamPhase += 4;
+            const offset = Math.floor(state.streamPhase);
+            const cls = closeTune ? "on-amber" : "on-blue";
+            for (let i = 0; i < LED_COUNT; i++) {
+              if (i % 4 === offset) {
+                ledEls[i].classList.add(cls);
+              }
+            }
+          }
+        }
+
+        // Dual lock-in arrows
+        el.arrowFlat.className = "arrow-ind";
+        el.arrowSharp.className = "arrow-ind";
+        if (inTune) {
+          el.arrowFlat.classList.add("lock-on");
+          el.arrowSharp.classList.add("lock-on");
+        } else if (clamped < 0) {
+          el.arrowFlat.classList.add("flat-on");
+        } else {
+          el.arrowSharp.classList.add("sharp-on");
+        }
+
+        // Note display
+        const parts = getNoteParts(midi);
+        el.noteLetter.textContent = parts.letter;
+        el.noteAcc.textContent = parts.acc;
+        el.noteOct.textContent = parts.octave;
+        el.noteLetter.className = "note-letter " + (inTune ? "in-tune" : "active");
+
+        // Telemetry
+        el.freqReadout.textContent = freq.toFixed(1) + " Hz";
+        const sign = clamped > 0 ? "+" : "";
+        el.centsReadout.textContent = sign + Math.round(clamped) + " ct";
+        el.centsReadout.className = "val" + (inTune ? " cents-ok" : "");
+
+        // Check LED flashes green when locked in tune
+        el.checkLed.classList.toggle("in-tune", inTune);
+
+        state.lastDetectedMidi = midi;
+        state.lastCents = clamped;
+        renderStringsBar();
+      }
+
+      // =========================================================================
+      // PITCH DETECTION (Normalized Autocorrelation)
+      // =========================================================================
+      function autoCorrelate(buf, sampleRate) {
+        const size = buf.length;
+        let rms = 0;
+
+        for (let i = 0; i < size; i++) {
+          const val = buf[i];
+          rms += val * val;
+        }
+        rms = Math.sqrt(rms / size);
+        // Noise gate threshold
+        if (rms < 0.012) return -1;
+
+        // Trim leading/trailing silence to stabilize waveform
+        let r1 = 0;
+        let r2 = size - 1;
+        const thres = 0.2;
+        for (let i = 0; i < size / 2; i++) {
+          if (Math.abs(buf[i]) < thres) {
+            r1 = i;
+            break;
+          }
+        }
+        for (let i = 1; i < size / 2; i++) {
+          if (Math.abs(buf[size - i]) < thres) {
+            r2 = size - i;
+            break;
+          }
+        }
+
+        const trimmed = buf.subarray(r1, r2);
+        const len = trimmed.length;
+        if (len < 32) return -1;
+
+        const c = new Float32Array(len);
+        for (let i = 0; i < len; i++) {
+          let sum = 0;
+          for (let j = 0; j < len - i; j++) {
+            sum += trimmed[j] * trimmed[j + i];
+          }
+          c[i] = sum;
+        }
+
+        // Skip initial zero-lag peak
+        let d = 0;
+        while (d < len - 1 && c[d] > c[d + 1]) {
+          d++;
+        }
+
+        // Find highest autocorrelation peak
+        let maxVal = -1;
+        let maxPos = -1;
+        for (let i = d; i < len; i++) {
+          if (c[i] > maxVal) {
+            maxVal = c[i];
+            maxPos = i;
+          }
+        }
+
+        if (maxPos <= 0 || maxPos >= len - 1) return -1;
+
+        // Parabolic interpolation for sub-sample accuracy
+        const x1 = c[maxPos - 1];
+        const x2 = c[maxPos];
+        const x3 = c[maxPos + 1];
+        const a = (x1 + x3 - 2 * x2) / 2;
+        const b = (x3 - x1) / 2;
+        const T0 = a ? maxPos - b / (2 * a) : maxPos;
+
+        const freq = sampleRate / T0;
+        // Guitar / Bass usable frequency range (~27 Hz to ~1400 Hz)
+        if (freq < 27 || freq > 1400) return -1;
+        return freq;
+      }
+
+      function tick(now) {
+        if (!state.isActive) return;
+
+        const dt = state.lastFrameTime ? Math.min(0.1, (now - state.lastFrameTime) / 1000) : 0.016;
+        state.lastFrameTime = now;
+
+        state.analyser.getFloatTimeDomainData(state.timeBuffer);
+        const freq = autoCorrelate(state.timeBuffer, state.audioCtx.sampleRate);
+
+        if (freq === -1) {
+          state.silenceFrames++;
+          if (state.silenceFrames > 14) {
+            state.smoothedFreq = null;
+            clearMeter();
+          }
+        } else {
+          state.silenceFrames = 0;
+          if (state.smoothedFreq === null) {
+            state.smoothedFreq = freq;
+          } else {
+            // Smooth jitter while keeping quick response
+            state.smoothedFreq = state.smoothedFreq * 0.72 + freq * 0.28;
+          }
+
+          const midiFloat = freqToMidiFloat(state.smoothedFreq);
+          let targetMidi = Math.round(midiFloat);
+
+          // Snap to nearest preset string in Guitar/Bass mode
+          if (state.tuningMode !== "chromatic") {
+            const preset = PRESETS[state.tuningMode];
+            let bestMidi = preset[0].midi - state.flatSteps;
+            let bestDist = Infinity;
+            for (const s of preset) {
+              const sm = s.midi - state.flatSteps;
+              const dist = Math.abs(midiFloat - sm);
+              if (dist < bestDist) {
+                bestDist = dist;
+                bestMidi = sm;
+              }
+            }
+            targetMidi = bestMidi;
+          }
+
+          const targetFreq = midiToFreq(targetMidi);
+          const cents = 1200 * Math.log2(state.smoothedFreq / targetFreq);
+          renderMeter(targetMidi, state.smoothedFreq, cents, dt);
+        }
+
+        state.rafId = requestAnimationFrame(tick);
+      }
+
+      // =========================================================================
+      // MICROPHONE ACTIVATION / BYPASS
+      // =========================================================================
+      async function startTuner() {
+        showError("");
+        try {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            throw new Error("Microphone API not available. Ensure you are using HTTPS or localhost.");
+          }
+
+          await ensureAudioContext();
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: false,
+              autoGainControl: false,
+              noiseSuppression: false
+            }
+          });
+
+          state.mediaStream = stream;
+          state.sourceNode = state.audioCtx.createMediaStreamSource(stream);
+          state.analyser = state.audioCtx.createAnalyser();
+          state.analyser.fftSize = 4096;
+          state.timeBuffer = new Float32Array(state.analyser.fftSize);
+          state.sourceNode.connect(state.analyser);
+
+          state.isActive = true;
+          state.silenceFrames = 0;
+          state.lastFrameTime = performance.now();
+
+          el.checkLed.classList.add("active");
+          el.btnFootswitch.setAttribute("aria-pressed", "true");
+          el.footswitchTitle.textContent = "Bypass Tuner";
+          el.footswitchSub.textContent = "Microphone Active";
+
+          state.rafId = requestAnimationFrame(tick);
+        } catch (err) {
+          let message = "Could not access microphone.";
+          if (err && err.name === "NotAllowedError") {
+            message = "Microphone permission denied. Please allow mic access in your browser settings and try again.";
+          } else if (err && err.message) {
+            message = err.message;
+          }
+          showError(message);
+          stopTuner();
+        }
+      }
+
+      function stopTuner() {
+        state.isActive = false;
+        if (state.rafId) {
+          cancelAnimationFrame(state.rafId);
+          state.rafId = null;
+        }
+        if (state.mediaStream) {
+          state.mediaStream.getTracks().forEach((t) => t.stop());
+          state.mediaStream = null;
+        }
+        if (state.sourceNode) {
+          try { state.sourceNode.disconnect(); } catch (e) {}
+          state.sourceNode = null;
+        }
+        el.checkLed.classList.remove("active", "in-tune");
+        el.btnFootswitch.setAttribute("aria-pressed", "false");
+        el.footswitchTitle.textContent = "Engage Tuner";
+        el.footswitchSub.textContent = "Tap to Activate Microphone";
+        clearMeter();
+      }
+
+      // =========================================================================
+      // REFERENCE TONE GENERATOR (Web Audio Oscillator)
+      // =========================================================================
+      async function playReferenceTone(midi) {
+        try {
+          stopReferenceTone();
+          await ensureAudioContext();
+
+          const osc = state.audioCtx.createOscillator();
+          const gain = state.audioCtx.createGain();
+
+          // Warm triangle wave resembles plucked acoustic/clean guitar string
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(midiToFreq(midi), state.audioCtx.currentTime);
+
+          gain.gain.setValueAtTime(0.0001, state.audioCtx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.22, state.audioCtx.currentTime + 0.04);
+
+          osc.connect(gain);
+          gain.connect(state.audioCtx.destination);
+          osc.start();
+
+          state.toneOsc = osc;
+          state.toneGain = gain;
+          state.playingMidi = midi;
+          updateControlLabels();
+        } catch (err) {
+          showError("Could not play reference tone: " + (err.message || err));
+        }
+      }
+
+      function stopReferenceTone() {
+        if (state.toneOsc && state.toneGain && state.audioCtx) {
+          try {
+            const now = state.audioCtx.currentTime;
+            state.toneGain.gain.cancelScheduledValues(now);
+            state.toneGain.gain.setValueAtTime(Math.max(0.0001, state.toneGain.gain.value), now);
+            state.toneGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
+            state.toneOsc.stop(now + 0.06);
+          } catch (e) {}
+        }
+        state.toneOsc = null;
+        state.toneGain = null;
+        state.playingMidi = null;
+        updateControlLabels();
+      }
+
+      // =========================================================================
+      // EVENT LISTENERS
+      // =========================================================================
+      el.btnFootswitch.addEventListener("click", () => {
+        if (state.isActive) {
+          stopTuner();
+        } else {
+          startTuner();
+        }
+      });
+
+      el.btnDisplayMode.addEventListener("click", () => {
+        state.displayMode = state.displayMode === "cent" ? "stream" : "cent";
+        updateControlLabels();
+      });
+
+      el.btnTuningMode.addEventListener("click", () => {
+        const idx = MODE_ORDER.indexOf(state.tuningMode);
+        state.tuningMode = MODE_ORDER[(idx + 1) % MODE_ORDER.length];
+        updateControlLabels();
+      });
+
+      el.btnFlat.addEventListener("click", () => {
+        state.flatSteps = (state.flatSteps + 1) % 5; // 0..4
+        if (state.playingMidi !== null) stopReferenceTone();
+        updateControlLabels();
+      });
+
+      el.btnAccidental.addEventListener("click", () => {
+        state.useFlats = !state.useFlats;
+        updateControlLabels();
+      });
+
+      el.btnHighBright.addEventListener("click", () => {
+        state.highBrightness = !state.highBrightness;
+        updateControlLabels();
+      });
+
+      el.btnA4Down.addEventListener("click", () => {
+        if (state.a4Ref > 430) {
+          state.a4Ref--;
+          if (state.toneOsc && state.playingMidi !== null && state.audioCtx) {
+            state.toneOsc.frequency.setValueAtTime(midiToFreq(state.playingMidi), state.audioCtx.currentTime);
+          }
+          updateControlLabels();
+        }
+      });
+
+      el.btnA4Up.addEventListener("click", () => {
+        if (state.a4Ref < 450) {
+          state.a4Ref++;
+          if (state.toneOsc && state.playingMidi !== null && state.audioCtx) {
+            state.toneOsc.frequency.setValueAtTime(midiToFreq(state.playingMidi), state.audioCtx.currentTime);
+          }
+          updateControlLabels();
+        }
+      });
+
+      el.btnToneToggle.addEventListener("click", () => {
+        if (state.playingMidi !== null) {
+          stopReferenceTone();
+        } else {
+          // Default to currently detected note, or A4 (69) / Low E (40)
+          const midi = state.lastDetectedMidi !== null ? state.lastDetectedMidi : (69 - state.flatSteps);
+          playReferenceTone(midi);
+        }
+      });
+
+      // Initialize UI
+      updateControlLabels();
+    })();
+  </script>
+</body>
+</html>
