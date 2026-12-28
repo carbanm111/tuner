@@ -23,23 +23,42 @@
     padding: 16px;
   }
   .pedal {
-    width: min(420px, 100%); background: var(--panel); border-radius: 20px;
+    width: min(440px, 100%); background: var(--panel); border-radius: 22px;
     padding: 20px; border: 1px solid #2e3542; box-shadow: 0 20px 50px rgba(0,0,0,.55);
   }
   .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .brand { font-weight: 800; letter-spacing: .12em; font-size: 13px; color: var(--muted); }
   select, button.pill {
     background: #12151b; color: var(--text); border: 1px solid #343c4b;
-    border-radius: 10px; padding: 8px 10px; font-size: 13px;
+    border-radius: 10px; padding: 8px 10px; font-size: 13px; cursor: pointer;
   }
   .meter {
-    margin-top: 16px; background: #0c0e12; border-radius: 14px; padding: 16px;
+    margin-top: 16px; background: #0c0e12; border-radius: 16px; padding: 16px 16px 14px;
     border: 1px solid #252b36; text-align: center;
   }
-  .note { font-size: 68px; font-weight: 800; line-height: 1; letter-spacing: -2px; }
-  .cents { margin-top: 6px; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .readout {
+    display: flex; align-items: baseline; justify-content: center; gap: 10px;
+  }
+  .note {
+    font-size: 62px; font-weight: 800; line-height: 1; letter-spacing: -2px;
+    transition: color 90ms linear;
+  }
+  .octave {
+    font-size: 22px; font-weight: 700; color: var(--muted);
+  }
+  .cents {
+    margin-top: 4px; font-size: 14px; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .graph-wrap {
+    margin-top: 14px; position: relative; border-radius: 12px;
+    overflow: hidden; background: #080a0d; border: 1px solid #1e242f;
+  }
+  #pitchGraph {
+    display: block; width: 100%; height: 150px;
+  }
   .bars {
-    margin-top: 14px; display: grid; grid-template-columns: repeat(21, 1fr); gap: 3px; height: 22px;
+    margin-top: 12px; display: grid; grid-template-columns: repeat(21, 1fr); gap: 3px; height: 16px;
   }
   .bar { background: var(--led-off); border-radius: 3px; transition: background 60ms linear; }
   .bar.on.amber { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
@@ -70,8 +89,16 @@
     </div>
 
     <section class="meter">
-      <div class="note" id="note">--</div>
+      <div class="readout">
+        <div class="note" id="note">--</div>
+        <div class="octave" id="octave"></div>
+      </div>
       <div class="cents" id="cents">0.0 Hz · 0¢</div>
+
+      <div class="graph-wrap">
+        <canvas id="pitchGraph"></canvas>
+      </div>
+
       <div class="bars" id="bars"></div>
       <div class="lvl-wrap"><div class="lvl" id="lvl"></div></div>
       <div class="status" id="status">Tap footswitch to enable mic</div>
@@ -87,6 +114,7 @@
 
 <script>
 const NOTES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+
 const barsEl = document.getElementById('bars');
 for (let i = 0; i < 21; i++) {
   const d = document.createElement('div');
@@ -96,6 +124,7 @@ for (let i = 0; i < 21; i++) {
 const bars = [...barsEl.children];
 
 const noteEl = document.getElementById('note');
+const octaveEl = document.getElementById('octave');
 const centsEl = document.getElementById('cents');
 const lvlEl = document.getElementById('lvl');
 const statusEl = document.getElementById('status');
@@ -103,12 +132,135 @@ const powerBtn = document.getElementById('powerBtn');
 const flatBtn = document.getElementById('flatBtn');
 const toneBtn = document.getElementById('toneBtn');
 const a4Sel = document.getElementById('a4');
+const canvas = document.getElementById('pitchGraph');
+const gctx = canvas.getContext('2d');
 
-let ctx = null, stream = null, analyser = null, rafId = null, running = false;
+let ctx = null, stream = null, srcNode = null, analyser = null, keepAlive = null;
+let rafId = null, running = false;
 let flatSemitones = 0;
 let refOsc = null, refGain = null;
 
+// Smoothing & graph state
+let smoothedCents = null;
+let smoothedFreq = null;
+let lastNoteName = '--';
+let lastOctave = '';
+let lastValidTime = 0;
+const HOLD_MS = 450;
+const HISTORY_LEN = 90; // ~1.5s–2.5s depending on frame rate
+const history = []; // items: { cents: number|null, note: string }
+
 function setStatus(msg) { statusEl.textContent = msg; }
+
+function resizeCanvas() {
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  gctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+function colorForCents(c) {
+  const a = Math.abs(c);
+  if (a <= 4) return '#22e584';
+  if (a <= 15) return '#f5b727';
+  return '#ff4d4f';
+}
+
+function drawGraph(currentCents) {
+  const w = canvas.getBoundingClientRect().width;
+  const h = canvas.getBoundingClientRect().height;
+  gctx.clearRect(0, 0, w, h);
+
+  const cx = w / 2;
+  const padY = 14;
+  const usableH = h - padY * 2;
+  const mapX = (c) => cx + (Math.max(-50, Math.min(50, c)) / 50) * (w * 0.44);
+
+  // Subtle green in-tune center corridor (±4¢)
+  const zoneW = (4 / 50) * (w * 0.44);
+  gctx.fillStyle = 'rgba(34, 229, 132, 0.08)';
+  gctx.fillRect(cx - zoneW, 0, zoneW * 2, h);
+
+  // Grid lines (-25, 0, +25)
+  [-50, -25, 0, 25, 50].forEach(val => {
+    const x = mapX(val);
+    gctx.beginPath();
+    gctx.moveTo(x, 0);
+    gctx.lineTo(x, h);
+    gctx.strokeStyle = val === 0 ? 'rgba(34, 229, 132, 0.5)' : 'rgba(154, 164, 178, 0.14)';
+    gctx.lineWidth = val === 0 ? 1.5 : 1;
+    gctx.setLineDash(val === 0 ? [] : [4, 4]);
+    gctx.stroke();
+  });
+  gctx.setLineDash([]);
+
+  // Labels
+  gctx.font = '10px ui-sans-serif, system-ui, sans-serif';
+  gctx.fillStyle = 'rgba(154, 164, 178, 0.7)';
+  gctx.textAlign = 'left';
+  gctx.fillText('♭ -50¢', 8, 13);
+  gctx.textAlign = 'right';
+  gctx.fillText('+50¢ ♯', w - 8, 13);
+  gctx.textAlign = 'center';
+  gctx.fillStyle = 'rgba(34, 229, 132, 0.85)';
+  gctx.fillText('0¢', cx, 13);
+
+  // Scrolling trail (newest at top, oldest at bottom like GuitarTuna)
+  const topY = 26;
+  const spanY = h - topY - 10;
+  let drawing = false;
+  gctx.lineWidth = 3;
+  gctx.lineCap = 'round';
+  gctx.lineJoin = 'round';
+
+  for (let i = history.length - 1; i >= 0; i--) {
+    const pt = history[i];
+    const age = history.length - 1 - i;
+    const y = topY + (age / Math.max(1, HISTORY_LEN - 1)) * spanY;
+    if (pt.cents === null) {
+      if (drawing) { gctx.stroke(); drawing = false; }
+      continue;
+    }
+    const x = mapX(pt.cents);
+    if (!drawing) {
+      gctx.beginPath();
+      gctx.moveTo(x, y);
+      drawing = true;
+    } else {
+      gctx.lineTo(x, y);
+    }
+  }
+  if (drawing) {
+    const activeColor = currentCents !== null ? colorForCents(currentCents) : 'rgba(154,164,178,0.5)';
+    gctx.strokeStyle = activeColor;
+    gctx.globalAlpha = 0.75;
+    gctx.stroke();
+    gctx.globalAlpha = 1;
+  }
+
+  // Live glowing indicator ball at top
+  if (currentCents !== null) {
+    const x = mapX(currentCents);
+    const col = colorForCents(currentCents);
+    gctx.beginPath();
+    gctx.arc(x, topY, 12, 0, Math.PI * 2);
+    gctx.fillStyle = col + '33';
+    gctx.fill();
+
+    gctx.beginPath();
+    gctx.arc(x, topY, 6.5, 0, Math.PI * 2);
+    gctx.fillStyle = col;
+    gctx.fill();
+  } else {
+    gctx.beginPath();
+    gctx.arc(cx, topY, 4.5, 0, Math.PI * 2);
+    gctx.fillStyle = '#2a2f3a';
+    gctx.fill();
+  }
+}
 
 async function openMicStream() {
   const tries = [
@@ -128,8 +280,9 @@ function autoCorrelate(buf, sampleRate) {
   for (let i = 0; i < buf.length; i++) rms += buf[i] * buf[i];
   rms = Math.sqrt(rms / buf.length);
   lvlEl.style.width = Math.min(100, rms * 900) + '%';
-  if (rms < 0.008) return -1; // low gate for phone mics
+  if (rms < 0.008) return -1;
 
+  // Trim quiet edges
   let r1 = 0, r2 = buf.length - 1;
   const thres = 0.2;
   for (let i = 0; i < buf.length / 2; i++) {
@@ -138,49 +291,99 @@ function autoCorrelate(buf, sampleRate) {
   for (let i = 1; i < buf.length / 2; i++) {
     if (Math.abs(buf[buf.length - i]) < thres) { r2 = buf.length - i; break; }
   }
+  if (r2 <= r1 + 32) return -1;
+
   const slice = buf.slice(r1, r2);
   const n = slice.length;
   const c = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    for (let j = 0; j < n - i; j++) c[i] += slice[j] * slice[j + i];
+    let sum = 0;
+    for (let j = 0; j < n - i; j++) sum += slice[j] * slice[j + i];
+    c[i] = sum;
   }
+
   let d = 0;
-  while (c[d] > c[d + 1]) d++;
+  while (d + 1 < n && c[d] > c[d + 1]) d++;
+
   let maxVal = -1, maxPos = -1;
   for (let i = d; i < n; i++) {
     if (c[i] > maxVal) { maxVal = c[i]; maxPos = i; }
   }
-  if (maxPos <= 0) return -1;
-  return sampleRate / maxPos;
+  if (maxPos <= 0 || maxPos >= n - 1) return -1;
+
+  // Parabolic interpolation for sub-sample accuracy
+  const x1 = c[maxPos - 1], x2 = c[maxPos], x3 = c[maxPos + 1];
+  const a = (x1 + x3 - 2 * x2) / 2;
+  const b = (x3 - x1) / 2;
+  const t0 = a !== 0 ? maxPos - b / (2 * a) : maxPos;
+
+  const freq = sampleRate / t0;
+  if (freq < 55 || freq > 1400) return -1;
+  return freq;
 }
 
-function renderMeter(freq) {
-  if (!freq || freq < 55 || freq > 1400) return;
-  const a4 = Number(a4Sel.value);
-  const shiftedFreq = freq * Math.pow(2, flatSemitones / 12);
-  const midi = 69 + 12 * Math.log2(shiftedFreq / a4);
-  const nearest = Math.round(midi);
-  const cents = (midi - nearest) * 100;
-  const noteName = NOTES[((nearest % 12) + 12) % 12];
+function updateUI(now, rawFreq) {
+  let activeCents = null;
 
-  noteEl.textContent = noteName;
-  centsEl.textContent = `${shiftedFreq.toFixed(1)} Hz · ${cents >= 0 ? '+' : ''}${cents.toFixed(0)}¢`;
+  if (rawFreq > 0) {
+    lastValidTime = now;
+    const a4 = Number(a4Sel.value);
+    const shiftedFreq = rawFreq * Math.pow(2, flatSemitones / 12);
+    const midi = 69 + 12 * Math.log2(shiftedFreq / a4);
+    const nearest = Math.round(midi);
+    const rawCents = (midi - nearest) * 100;
+    const noteName = NOTES[((nearest % 12) + 12) % 12];
+    const octave = Math.floor(nearest / 12) - 1;
 
-  const activeIdx = Math.max(0, Math.min(20, Math.round(10 + cents / 5)));
-  bars.forEach((b, i) => {
-    b.className = 'bar';
-    const dist = Math.abs(i - 10);
-    if (Math.abs(cents) < 4 && dist <= 1 && i === activeIdx) b.classList.add('on', 'green');
-    else if (i === activeIdx) b.classList.add('on', Math.abs(cents) < 15 ? 'amber' : 'red');
-  });
+    // Reset smoothing if jumping to a different note
+    if (noteName !== lastNoteName || smoothedCents === null) {
+      smoothedCents = rawCents;
+      smoothedFreq = shiftedFreq;
+      lastNoteName = noteName;
+      lastOctave = String(octave);
+    } else {
+      smoothedCents = smoothedCents * 0.72 + rawCents * 0.28;
+      smoothedFreq = smoothedFreq * 0.75 + shiftedFreq * 0.25;
+    }
+
+    activeCents = smoothedCents;
+    const col = colorForCents(activeCents);
+
+    noteEl.textContent = noteName;
+    noteEl.style.color = col;
+    octaveEl.textContent = lastOctave;
+    centsEl.textContent = `${smoothedFreq.toFixed(1)} Hz · ${activeCents >= 0 ? '+' : ''}${activeCents.toFixed(0)}¢`;
+
+    const activeIdx = Math.max(0, Math.min(20, Math.round(10 + activeCents / 5)));
+    bars.forEach((b, i) => {
+      b.className = 'bar';
+      const dist = Math.abs(i - 10);
+      if (Math.abs(activeCents) <= 4 && dist <= 1 && i === activeIdx) b.classList.add('on', 'green');
+      else if (i === activeIdx) b.classList.add('on', Math.abs(activeCents) <= 15 ? 'amber' : 'red');
+    });
+  } else if (now - lastValidTime > HOLD_MS) {
+    smoothedCents = null;
+    smoothedFreq = null;
+    noteEl.textContent = '--';
+    noteEl.style.color = 'var(--text)';
+    octaveEl.textContent = '';
+    centsEl.textContent = '0.0 Hz · 0¢';
+    bars.forEach(b => (b.className = 'bar'));
+  } else {
+    activeCents = smoothedCents;
+  }
+
+  history.push({ cents: activeCents, note: lastNoteName });
+  if (history.length > HISTORY_LEN) history.shift();
+  drawGraph(activeCents);
 }
 
-function loop() {
+function loop(now) {
   if (!running || !analyser) return;
   const buf = new Float32Array(analyser.fftSize);
   analyser.getFloatTimeDomainData(buf);
   const freq = autoCorrelate(buf, ctx.sampleRate);
-  if (freq > 0) renderMeter(freq);
+  updateUI(now, freq);
   rafId = requestAnimationFrame(loop);
 }
 
@@ -191,22 +394,25 @@ async function startTuner() {
     if (ctx.state === 'suspended') await ctx.resume();
 
     stream = await openMicStream();
-    const src = ctx.createMediaStreamSource(stream);
+    srcNode = ctx.createMediaStreamSource(stream);
     analyser = ctx.createAnalyser();
-    analyser.fftSize = 2048;
+    analyser.fftSize = 4096;
 
     // Keep iOS WebKit audio graph awake without audible feedback
-    const keepAlive = ctx.createGain();
+    keepAlive = ctx.createGain();
     keepAlive.gain.value = 0.0001;
-    src.connect(analyser);
+    srcNode.connect(analyser);
     analyser.connect(keepAlive);
     keepAlive.connect(ctx.destination);
 
     running = true;
+    history.length = 0;
+    smoothedCents = null;
+    lastValidTime = 0;
     powerBtn.textContent = 'MIC ON — TAP TO STOP';
     powerBtn.classList.add('active');
     setStatus(`ctx: ${ctx.state} · ${Math.round(ctx.sampleRate)} Hz`);
-    loop();
+    rafId = requestAnimationFrame(loop);
   } catch (err) {
     setStatus(`${err.name || 'Error'}: ${err.message || 'Mic blocked'}`);
   }
@@ -215,12 +421,19 @@ async function startTuner() {
 function stopTuner() {
   running = false;
   if (rafId) cancelAnimationFrame(rafId);
-  if (stream) stream.getTracks().forEach(t => t.stop());
-  stream = null;
+  if (srcNode) { srcNode.disconnect(); srcNode = null; }
+  if (analyser) { analyser.disconnect(); analyser = null; }
+  if (keepAlive) { keepAlive.disconnect(); keepAlive = null; }
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  history.length = 0;
+  smoothedCents = null;
   lvlEl.style.width = '0%';
   noteEl.textContent = '--';
+  noteEl.style.color = 'var(--text)';
+  octaveEl.textContent = '';
   centsEl.textContent = '0.0 Hz · 0¢';
   bars.forEach(b => (b.className = 'bar'));
+  drawGraph(null);
   powerBtn.textContent = 'MIC OFF — TAP TO TUNE';
   powerBtn.classList.remove('active');
   setStatus('Stopped');
@@ -233,6 +446,13 @@ flatBtn.addEventListener('click', () => {
   flatBtn.textContent = flatSemitones ? `Pitch Shift: ${flatSemitones}♭` : 'Pitch Shift: 0♭';
 });
 
+a4Sel.addEventListener('change', () => {
+  if (refOsc && ctx) {
+    refOsc.frequency.setValueAtTime(Number(a4Sel.value), ctx.currentTime);
+    toneBtn.textContent = `Ref Tone: ${a4Sel.value}Hz`;
+  }
+});
+
 toneBtn.addEventListener('click', async () => {
   if (!ctx) {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -241,6 +461,7 @@ toneBtn.addEventListener('click', async () => {
   if (ctx.state === 'suspended') await ctx.resume();
   if (refOsc) {
     refOsc.stop(); refOsc.disconnect(); refOsc = null;
+    refGain.disconnect(); refGain = null;
     toneBtn.textContent = 'Ref Tone: OFF';
     return;
   }
@@ -259,6 +480,8 @@ document.addEventListener('visibilitychange', async () => {
     await ctx.resume();
   }
 });
+
+drawGraph(null);
 </script>
 </body>
 </html>
