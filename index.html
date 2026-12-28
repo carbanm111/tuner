@@ -41,7 +41,7 @@
   }
   .note {
     font-size: 62px; font-weight: 800; line-height: 1; letter-spacing: -2px;
-    transition: color 90ms linear;
+    transition: color 140ms linear;
   }
   .octave {
     font-size: 22px; font-weight: 700; color: var(--muted);
@@ -60,7 +60,7 @@
   .bars {
     margin-top: 12px; display: grid; grid-template-columns: repeat(21, 1fr); gap: 3px; height: 16px;
   }
-  .bar { background: var(--led-off); border-radius: 3px; transition: background 60ms linear; }
+  .bar { background: var(--led-off); border-radius: 3px; transition: background 90ms linear; }
   .bar.on.amber { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
   .bar.on.green { background: var(--green); box-shadow: 0 0 10px var(--green); }
   .bar.on.red { background: var(--red); box-shadow: 0 0 8px var(--red); }
@@ -140,15 +140,20 @@ let rafId = null, running = false;
 let flatSemitones = 0;
 let refOsc = null, refGain = null;
 
-// Smoothing & graph state
+// Smoothing, outlier rejection, and graph state
+const pitchWindow = []; // last few frequencies (in cents relative to A4) for median filter
 let smoothedCents = null;
 let smoothedFreq = null;
-let lastNoteName = '--';
-let lastOctave = '';
+let lockedNoteName = '--';
+let lockedOctave = '';
+let candidateNote = null;
+let candidateCount = 0;
 let lastValidTime = 0;
-const HOLD_MS = 450;
-const HISTORY_LEN = 90; // ~1.5s–2.5s depending on frame rate
-const history = []; // items: { cents: number|null, note: string }
+let lastFrameTime = 0;
+
+const HOLD_MS = 550;
+const HISTORY_LEN = 110;
+const history = []; // { cents: number|null, alpha: number }
 
 function setStatus(msg) { statusEl.textContent = msg; }
 
@@ -161,6 +166,11 @@ function resizeCanvas() {
 }
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
+
+function median(arr) {
+  const s = [...arr].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
+}
 
 function colorForCents(c) {
   const a = Math.abs(c);
@@ -175,8 +185,6 @@ function drawGraph(currentCents) {
   gctx.clearRect(0, 0, w, h);
 
   const cx = w / 2;
-  const padY = 14;
-  const usableH = h - padY * 2;
   const mapX = (c) => cx + (Math.max(-50, Math.min(50, c)) / 50) * (w * 0.44);
 
   // Subtle green in-tune center corridor (±4¢)
@@ -184,13 +192,13 @@ function drawGraph(currentCents) {
   gctx.fillStyle = 'rgba(34, 229, 132, 0.08)';
   gctx.fillRect(cx - zoneW, 0, zoneW * 2, h);
 
-  // Grid lines (-25, 0, +25)
+  // Grid lines
   [-50, -25, 0, 25, 50].forEach(val => {
     const x = mapX(val);
     gctx.beginPath();
     gctx.moveTo(x, 0);
     gctx.lineTo(x, h);
-    gctx.strokeStyle = val === 0 ? 'rgba(34, 229, 132, 0.5)' : 'rgba(154, 164, 178, 0.14)';
+    gctx.strokeStyle = val === 0 ? 'rgba(34, 229, 132, 0.45)' : 'rgba(154, 164, 178, 0.13)';
     gctx.lineWidth = val === 0 ? 1.5 : 1;
     gctx.setLineDash(val === 0 ? [] : [4, 4]);
     gctx.stroke();
@@ -208,40 +216,43 @@ function drawGraph(currentCents) {
   gctx.fillStyle = 'rgba(34, 229, 132, 0.85)';
   gctx.fillText('0¢', cx, 13);
 
-  // Scrolling trail (newest at top, oldest at bottom like GuitarTuna)
-  const topY = 26;
+  const topY = 28;
   const spanY = h - topY - 10;
-  let drawing = false;
-  gctx.lineWidth = 3;
-  gctx.lineCap = 'round';
-  gctx.lineJoin = 'round';
 
+  // Build points array (newest at top)
+  const pts = [];
   for (let i = history.length - 1; i >= 0; i--) {
-    const pt = history[i];
-    const age = history.length - 1 - i;
-    const y = topY + (age / Math.max(1, HISTORY_LEN - 1)) * spanY;
-    if (pt.cents === null) {
-      if (drawing) { gctx.stroke(); drawing = false; }
+    const item = history[i];
+    if (item.cents === null) {
+      pts.push(null);
       continue;
     }
-    const x = mapX(pt.cents);
-    if (!drawing) {
-      gctx.beginPath();
-      gctx.moveTo(x, y);
-      drawing = true;
-    } else {
-      gctx.lineTo(x, y);
-    }
-  }
-  if (drawing) {
-    const activeColor = currentCents !== null ? colorForCents(currentCents) : 'rgba(154,164,178,0.5)';
-    gctx.strokeStyle = activeColor;
-    gctx.globalAlpha = 0.75;
-    gctx.stroke();
-    gctx.globalAlpha = 1;
+    const age = history.length - 1 - i;
+    const y = topY + (age / Math.max(1, HISTORY_LEN - 1)) * spanY;
+    const fade = Math.max(0, 1 - age / HISTORY_LEN);
+    pts.push({ x: mapX(item.cents), y, cents: item.cents, alpha: fade * item.alpha });
   }
 
-  // Live glowing indicator ball at top
+  // Draw smooth quadratic segments with per-segment fade
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i];
+    const p1 = pts[i + 1];
+    if (!p0 || !p1) continue;
+    const midX = (p0.x + p1.x) / 2;
+    const midY = (p0.y + p1.y) / 2;
+
+    gctx.beginPath();
+    gctx.moveTo(p0.x, p0.y);
+    gctx.quadraticCurveTo(p0.x, p0.y, midX, midY);
+    gctx.strokeStyle = colorForCents(p0.cents);
+    gctx.globalAlpha = p0.alpha * 0.8;
+    gctx.lineWidth = 3.2;
+    gctx.lineCap = 'round';
+    gctx.stroke();
+  }
+  gctx.globalAlpha = 1;
+
+  // Live indicator ball
   if (currentCents !== null) {
     const x = mapX(currentCents);
     const col = colorForCents(currentCents);
@@ -282,7 +293,6 @@ function autoCorrelate(buf, sampleRate) {
   lvlEl.style.width = Math.min(100, rms * 900) + '%';
   if (rms < 0.008) return -1;
 
-  // Trim quiet edges
   let r1 = 0, r2 = buf.length - 1;
   const thres = 0.2;
   for (let i = 0; i < buf.length / 2; i++) {
@@ -311,7 +321,6 @@ function autoCorrelate(buf, sampleRate) {
   }
   if (maxPos <= 0 || maxPos >= n - 1) return -1;
 
-  // Parabolic interpolation for sub-sample accuracy
   const x1 = c[maxPos - 1], x2 = c[maxPos], x3 = c[maxPos + 1];
   const a = (x1 + x3 - 2 * x2) / 2;
   const b = (x3 - x1) / 2;
@@ -323,7 +332,11 @@ function autoCorrelate(buf, sampleRate) {
 }
 
 function updateUI(now, rawFreq) {
+  const dt = lastFrameTime ? Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000)) : 0.016;
+  lastFrameTime = now;
+
   let activeCents = null;
+  let activeAlpha = 1;
 
   if (rawFreq > 0) {
     lastValidTime = now;
@@ -335,23 +348,55 @@ function updateUI(now, rawFreq) {
     const noteName = NOTES[((nearest % 12) + 12) % 12];
     const octave = Math.floor(nearest / 12) - 1;
 
-    // Reset smoothing if jumping to a different note
-    if (noteName !== lastNoteName || smoothedCents === null) {
-      smoothedCents = rawCents;
+    // Median filter over last 5 frames to reject single-frame spikes
+    pitchWindow.push(midi);
+    if (pitchWindow.length > 5) pitchWindow.shift();
+    const medMidi = median(pitchWindow);
+    const medNearest = Math.round(medMidi);
+    const medCents = (medMidi - medNearest) * 100;
+    const medNote = NOTES[((medNearest % 12) + 12) % 12];
+    const medOctave = String(Math.floor(medNearest / 12) - 1);
+
+    // Require 3 consecutive frames before switching locked note (prevents flicker)
+    if (lockedNoteName === '--') {
+      lockedNoteName = medNote;
+      lockedOctave = medOctave;
+      smoothedCents = medCents;
       smoothedFreq = shiftedFreq;
-      lastNoteName = noteName;
-      lastOctave = String(octave);
+    } else if (medNote !== lockedNoteName) {
+      if (candidateNote === medNote) candidateCount++;
+      else { candidateNote = medNote; candidateCount = 1; }
+      if (candidateCount >= 3) {
+        lockedNoteName = medNote;
+        lockedOctave = medOctave;
+        candidateNote = null;
+        candidateCount = 0;
+        smoothedCents = medCents;
+      }
     } else {
-      smoothedCents = smoothedCents * 0.72 + rawCents * 0.28;
-      smoothedFreq = smoothedFreq * 0.75 + shiftedFreq * 0.25;
+      candidateNote = null;
+      candidateCount = 0;
     }
+
+    // Time-constant exponential smoothing + slew-rate clamp (~180 cents/sec)
+    const tau = 0.14;
+    const alpha = 1 - Math.exp(-dt / tau);
+    if (smoothedCents === null) smoothedCents = medCents;
+    const target = smoothedCents + (medCents - smoothedCents) * alpha;
+    const maxStep = 180 * dt;
+    const delta = Math.max(-maxStep, Math.min(maxStep, target - smoothedCents));
+    smoothedCents += delta;
+
+    smoothedFreq = smoothedFreq === null
+      ? shiftedFreq
+      : smoothedFreq + (shiftedFreq - smoothedFreq) * (1 - Math.exp(-dt / 0.16));
 
     activeCents = smoothedCents;
     const col = colorForCents(activeCents);
 
-    noteEl.textContent = noteName;
+    noteEl.textContent = lockedNoteName;
     noteEl.style.color = col;
-    octaveEl.textContent = lastOctave;
+    octaveEl.textContent = lockedOctave;
     centsEl.textContent = `${smoothedFreq.toFixed(1)} Hz · ${activeCents >= 0 ? '+' : ''}${activeCents.toFixed(0)}¢`;
 
     const activeIdx = Math.max(0, Math.min(20, Math.round(10 + activeCents / 5)));
@@ -362,18 +407,25 @@ function updateUI(now, rawFreq) {
       else if (i === activeIdx) b.classList.add('on', Math.abs(activeCents) <= 15 ? 'amber' : 'red');
     });
   } else if (now - lastValidTime > HOLD_MS) {
+    pitchWindow.length = 0;
     smoothedCents = null;
     smoothedFreq = null;
+    lockedNoteName = '--';
+    lockedOctave = '';
+    candidateNote = null;
+    candidateCount = 0;
     noteEl.textContent = '--';
     noteEl.style.color = 'var(--text)';
     octaveEl.textContent = '';
     centsEl.textContent = '0.0 Hz · 0¢';
     bars.forEach(b => (b.className = 'bar'));
-  } else {
+  } else if (smoothedCents !== null) {
+    // Gentle fade-out during hold window
     activeCents = smoothedCents;
+    activeAlpha = Math.max(0, 1 - (now - lastValidTime) / HOLD_MS);
   }
 
-  history.push({ cents: activeCents, note: lastNoteName });
+  history.push({ cents: activeCents, alpha: activeAlpha });
   if (history.length > HISTORY_LEN) history.shift();
   drawGraph(activeCents);
 }
@@ -398,7 +450,6 @@ async function startTuner() {
     analyser = ctx.createAnalyser();
     analyser.fftSize = 4096;
 
-    // Keep iOS WebKit audio graph awake without audible feedback
     keepAlive = ctx.createGain();
     keepAlive.gain.value = 0.0001;
     srcNode.connect(analyser);
@@ -407,8 +458,12 @@ async function startTuner() {
 
     running = true;
     history.length = 0;
+    pitchWindow.length = 0;
     smoothedCents = null;
+    smoothedFreq = null;
+    lockedNoteName = '--';
     lastValidTime = 0;
+    lastFrameTime = 0;
     powerBtn.textContent = 'MIC ON — TAP TO STOP';
     powerBtn.classList.add('active');
     setStatus(`ctx: ${ctx.state} · ${Math.round(ctx.sampleRate)} Hz`);
@@ -426,7 +481,10 @@ function stopTuner() {
   if (keepAlive) { keepAlive.disconnect(); keepAlive = null; }
   if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
   history.length = 0;
+  pitchWindow.length = 0;
   smoothedCents = null;
+  smoothedFreq = null;
+  lockedNoteName = '--';
   lvlEl.style.width = '0%';
   noteEl.textContent = '--';
   noteEl.style.color = 'var(--text)';
