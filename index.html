@@ -67,7 +67,33 @@
   .lvl-wrap { margin-top: 12px; height: 6px; background: #1a1f28; border-radius: 999px; overflow: hidden; }
   .lvl { height: 100%; width: 0%; background: var(--green); transition: width 70ms linear; }
   .status { margin-top: 8px; font-size: 12px; color: var(--muted); min-height: 16px; word-break: break-word; }
-  .controls { margin-top: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+  /* Input Gain Slider */
+  .gain-row {
+    margin-top: 14px; background: #12151b; border: 1px solid #2a313e;
+    border-radius: 12px; padding: 10px 12px;
+  }
+  .gain-head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12px; color: var(--muted); margin-bottom: 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  .gain-head strong { color: var(--text); font-weight: 700; }
+  input[type="range"]#gainSlider {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 6px;
+    background: #252c38; border-radius: 999px; outline: none; margin: 4px 0 2px;
+  }
+  input[type="range"]#gainSlider::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 22px; height: 22px;
+    border-radius: 50%; background: var(--green); border: 2px solid #0c0e12;
+    box-shadow: 0 0 10px rgba(34,229,132,.45); cursor: pointer;
+  }
+  input[type="range"]#gainSlider::-moz-range-thumb {
+    width: 22px; height: 22px; border-radius: 50%; background: var(--green);
+    border: 2px solid #0c0e12; box-shadow: 0 0 10px rgba(34,229,132,.45); cursor: pointer;
+  }
+
+  .controls { margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .footswitch {
     margin-top: 16px; width: 100%; padding: 18px; border-radius: 16px;
     border: 1px solid #454f63; background: linear-gradient(180deg, #2a303c, #1b1f27);
@@ -104,6 +130,14 @@
       <div class="status" id="status">Tap footswitch to enable mic</div>
     </section>
 
+    <div class="gain-row">
+      <div class="gain-head">
+        <label for="gainSlider">INPUT VOLUME / MIC BOOST</label>
+        <strong id="gainVal">2.0×</strong>
+      </div>
+      <input id="gainSlider" type="range" min="0.5" max="10" step="0.1" value="2.0" />
+    </div>
+
     <div class="controls">
       <button class="pill" id="flatBtn" type="button">Pitch Shift: 0♭</button>
       <button class="pill" id="toneBtn" type="button">Ref Tone: OFF</button>
@@ -132,16 +166,37 @@ const powerBtn = document.getElementById('powerBtn');
 const flatBtn = document.getElementById('flatBtn');
 const toneBtn = document.getElementById('toneBtn');
 const a4Sel = document.getElementById('a4');
+const gainSlider = document.getElementById('gainSlider');
+const gainVal = document.getElementById('gainVal');
 const canvas = document.getElementById('pitchGraph');
 const gctx = canvas.getContext('2d');
 
-let ctx = null, stream = null, srcNode = null, analyser = null, keepAlive = null;
+let ctx = null, stream = null, srcNode = null, gainNode = null, analyser = null, keepAlive = null;
 let rafId = null, running = false;
 let flatSemitones = 0;
 let refOsc = null, refGain = null;
 
+// Restore saved input gain preference if available
+try {
+  const savedGain = localStorage.getItem('tuner_input_gain');
+  if (savedGain) {
+    const parsed = Math.max(0.5, Math.min(10, parseFloat(savedGain)));
+    if (!Number.isNaN(parsed)) gainSlider.value = parsed.toFixed(1);
+  }
+} catch (_) {}
+gainVal.textContent = `${parseFloat(gainSlider.value).toFixed(1)}×`;
+
+gainSlider.addEventListener('input', () => {
+  const val = parseFloat(gainSlider.value);
+  gainVal.textContent = `${val.toFixed(1)}×`;
+  if (gainNode && ctx) {
+    gainNode.gain.setTargetAtTime(val, ctx.currentTime, 0.02);
+  }
+  try { localStorage.setItem('tuner_input_gain', val.toFixed(1)); } catch (_) {}
+});
+
 // Smoothing, outlier rejection, and graph state
-const pitchWindow = []; // last few frequencies (in cents relative to A4) for median filter
+const pitchWindow = [];
 let smoothedCents = null;
 let smoothedFreq = null;
 let lockedNoteName = '--';
@@ -153,7 +208,7 @@ let lastFrameTime = 0;
 
 const HOLD_MS = 550;
 const HISTORY_LEN = 110;
-const history = []; // { cents: number|null, alpha: number }
+const history = [];
 
 function setStatus(msg) { statusEl.textContent = msg; }
 
@@ -187,12 +242,10 @@ function drawGraph(currentCents) {
   const cx = w / 2;
   const mapX = (c) => cx + (Math.max(-50, Math.min(50, c)) / 50) * (w * 0.44);
 
-  // Subtle green in-tune center corridor (±4¢)
   const zoneW = (4 / 50) * (w * 0.44);
   gctx.fillStyle = 'rgba(34, 229, 132, 0.08)';
   gctx.fillRect(cx - zoneW, 0, zoneW * 2, h);
 
-  // Grid lines
   [-50, -25, 0, 25, 50].forEach(val => {
     const x = mapX(val);
     gctx.beginPath();
@@ -205,7 +258,6 @@ function drawGraph(currentCents) {
   });
   gctx.setLineDash([]);
 
-  // Labels
   gctx.font = '10px ui-sans-serif, system-ui, sans-serif';
   gctx.fillStyle = 'rgba(154, 164, 178, 0.7)';
   gctx.textAlign = 'left';
@@ -219,7 +271,6 @@ function drawGraph(currentCents) {
   const topY = 28;
   const spanY = h - topY - 10;
 
-  // Build points array (newest at top)
   const pts = [];
   for (let i = history.length - 1; i >= 0; i--) {
     const item = history[i];
@@ -233,7 +284,6 @@ function drawGraph(currentCents) {
     pts.push({ x: mapX(item.cents), y, cents: item.cents, alpha: fade * item.alpha });
   }
 
-  // Draw smooth quadratic segments with per-segment fade
   for (let i = 0; i < pts.length - 1; i++) {
     const p0 = pts[i];
     const p1 = pts[i + 1];
@@ -252,7 +302,6 @@ function drawGraph(currentCents) {
   }
   gctx.globalAlpha = 1;
 
-  // Live indicator ball
   if (currentCents !== null) {
     const x = mapX(currentCents);
     const col = colorForCents(currentCents);
@@ -344,11 +393,8 @@ function updateUI(now, rawFreq) {
     const shiftedFreq = rawFreq * Math.pow(2, flatSemitones / 12);
     const midi = 69 + 12 * Math.log2(shiftedFreq / a4);
     const nearest = Math.round(midi);
-    const rawCents = (midi - nearest) * 100;
     const noteName = NOTES[((nearest % 12) + 12) % 12];
-    const octave = Math.floor(nearest / 12) - 1;
 
-    // Median filter over last 5 frames to reject single-frame spikes
     pitchWindow.push(midi);
     if (pitchWindow.length > 5) pitchWindow.shift();
     const medMidi = median(pitchWindow);
@@ -357,7 +403,6 @@ function updateUI(now, rawFreq) {
     const medNote = NOTES[((medNearest % 12) + 12) % 12];
     const medOctave = String(Math.floor(medNearest / 12) - 1);
 
-    // Require 3 consecutive frames before switching locked note (prevents flicker)
     if (lockedNoteName === '--') {
       lockedNoteName = medNote;
       lockedOctave = medOctave;
@@ -378,7 +423,6 @@ function updateUI(now, rawFreq) {
       candidateCount = 0;
     }
 
-    // Time-constant exponential smoothing + slew-rate clamp (~180 cents/sec)
     const tau = 0.14;
     const alpha = 1 - Math.exp(-dt / tau);
     if (smoothedCents === null) smoothedCents = medCents;
@@ -420,7 +464,6 @@ function updateUI(now, rawFreq) {
     centsEl.textContent = '0.0 Hz · 0¢';
     bars.forEach(b => (b.className = 'bar'));
   } else if (smoothedCents !== null) {
-    // Gentle fade-out during hold window
     activeCents = smoothedCents;
     activeAlpha = Math.max(0, 1 - (now - lastValidTime) / HOLD_MS);
   }
@@ -447,12 +490,17 @@ async function startTuner() {
 
     stream = await openMicStream();
     srcNode = ctx.createMediaStreamSource(stream);
+    gainNode = ctx.createGain();
+    gainNode.gain.value = parseFloat(gainSlider.value);
+
     analyser = ctx.createAnalyser();
     analyser.fftSize = 4096;
 
     keepAlive = ctx.createGain();
     keepAlive.gain.value = 0.0001;
-    srcNode.connect(analyser);
+
+    srcNode.connect(gainNode);
+    gainNode.connect(analyser);
     analyser.connect(keepAlive);
     keepAlive.connect(ctx.destination);
 
@@ -477,6 +525,7 @@ function stopTuner() {
   running = false;
   if (rafId) cancelAnimationFrame(rafId);
   if (srcNode) { srcNode.disconnect(); srcNode = null; }
+  if (gainNode) { gainNode.disconnect(); gainNode = null; }
   if (analyser) { analyser.disconnect(); analyser = null; }
   if (keepAlive) { keepAlive.disconnect(); keepAlive = null; }
   if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
